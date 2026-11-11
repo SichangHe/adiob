@@ -20,6 +20,12 @@ const pageSelect = document.querySelector("#page-select");
 const pageStatus = document.querySelector("#page-status");
 const prevPage = document.querySelector("#prev-page");
 const nextPage = document.querySelector("#next-page");
+const prevSentence = document.querySelector("#prev-sentence");
+const nextSentence = document.querySelector("#next-sentence");
+const rateDown = document.querySelector("#rate-down");
+const rateUp = document.querySelector("#rate-up");
+const shortcutHelp = document.querySelector("#shortcut-help");
+const shortcutHelpButton = document.querySelector("#shortcut-help-button");
 
 const RATE_STEP = 0.1;
 const MIN_RATE = 0.1;
@@ -1309,6 +1315,157 @@ function seekBy(deltaSec) {
 
 function setPlaying(isPlaying) {
   play.textContent = isPlaying ? "Pause" : "Play";
+  try {
+    navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+  } catch {
+    // media session unsupported
+  }
+  void syncWakeLock(isPlaying);
+}
+
+// Keep the screen on while playing, like the voice chat app.
+let wakeLock = null;
+let wantWakeLock = false;
+async function syncWakeLock(want = wantWakeLock) {
+  wantWakeLock = want;
+  if (!navigator.wakeLock) {
+    return;
+  }
+  if (!want || document.visibilityState !== "visible") {
+    if (wakeLock) {
+      wakeLock.release().catch(() => {});
+      wakeLock = null;
+    }
+    return;
+  }
+  if (wakeLock) {
+    return;
+  }
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+    wakeLock.addEventListener("release", () => {
+      wakeLock = null;
+    });
+  } catch {
+    wakeLock = null;
+  }
+}
+document.addEventListener("visibilitychange", () => void syncWakeLock());
+
+// Sentence stepping. Rapid presses accumulate from the last target, since
+// the playhead may not have moved yet.
+const SENTENCE_RESTART_SEC = 1.5;
+const SENTENCE_CHAIN_MS = 800;
+let sentenceTargetSec = null;
+let sentenceTargetMs = 0;
+function stepSentence(direction) {
+  if (!activePage?.segments?.length) {
+    seekBy(direction * SEEK_STEP_SEC);
+    return;
+  }
+  const nowMs = window.performance.now();
+  const chained = sentenceTargetSec !== null && nowMs - sentenceTargetMs < SENTENCE_CHAIN_MS;
+  const baseSec = chained ? sentenceTargetSec : currentPlaybackSec();
+  const list = activePage.segments;
+  let index = list.findLastIndex((segment) => baseSec >= segment.startSec);
+  if (index < 0) {
+    index = baseSec < list[0].startSec ? 0 : list.length - 1;
+  }
+  let targetSec;
+  if (direction < 0) {
+    if (baseSec >= list[index].endSec || (!chained && baseSec - list[index].startSec > SENTENCE_RESTART_SEC)) {
+      targetSec = list[index].startSec;
+    } else if (index > 0) {
+      targetSec = list[index - 1].startSec;
+    } else {
+      const lastOfPrevPage = book?.pages?.[activePageIndex - 1]?.segments?.at(-1);
+      const knownStart = Number(lastOfPrevPage?.startSec);
+      targetSec = Number.isFinite(knownStart) ? knownStart : Math.max(0, list[0].startSec - 0.01);
+    }
+  } else if (index + 1 < list.length) {
+    targetSec = list[index + 1].startSec;
+  } else {
+    targetSec = Math.max(list[index].endSec, activePage.endSec ?? 0);
+  }
+  sentenceTargetSec = targetSec;
+  sentenceTargetMs = nowMs;
+  seekTo(targetSec, { historyCheckpointSec: currentPlaybackSec() });
+}
+
+function stepPage(direction) {
+  (direction < 0 ? prevPage : nextPage).click();
+}
+
+// Tap: one sentence. Hold: one page.
+const HOLD_MS = 500;
+function bindSentenceButton(button, direction) {
+  let holdTimer = null;
+  let held = false;
+  button.addEventListener("pointerdown", () => {
+    held = false;
+    holdTimer = window.setTimeout(() => {
+      held = true;
+      stepPage(direction);
+    }, HOLD_MS);
+  });
+  const cancel = () => window.clearTimeout(holdTimer);
+  button.addEventListener("pointerup", cancel);
+  button.addEventListener("pointerleave", cancel);
+  button.addEventListener("pointercancel", cancel);
+  button.addEventListener("contextmenu", (event) => event.preventDefault());
+  button.addEventListener("click", () => {
+    if (held) {
+      held = false;
+      return;
+    }
+    stepSentence(direction);
+  });
+}
+
+function toggleShortcutHelp() {
+  if (shortcutHelp.open) {
+    shortcutHelp.close();
+  } else {
+    shortcutHelp.showModal();
+  }
+}
+
+// Lock-screen and headset controls.
+function setupMediaSession() {
+  if (!("mediaSession" in navigator)) {
+    return;
+  }
+  const handlers = {
+    play: () => audio.paused && togglePlayback(),
+    pause: () => !audio.paused && togglePlayback(),
+    previoustrack: () => stepSentence(-1),
+    nexttrack: () => stepSentence(1),
+    seekbackward: () => seekBy(-SEEK_STEP_SEC),
+    seekforward: () => seekBy(SEEK_STEP_SEC),
+  };
+  for (const [name, handler] of Object.entries(handlers)) {
+    try {
+      navigator.mediaSession.setActionHandler(name, handler);
+    } catch {
+      // action unsupported
+    }
+  }
+}
+
+function updateMediaMetadata() {
+  if (!("mediaSession" in navigator) || typeof MediaMetadata === "undefined" || !book) {
+    return;
+  }
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: book.title ?? "adiob",
+      artist: book.author ?? "",
+      album: activePage?.title ?? "",
+      artwork: cover?.src ? [{ src: cover.src }] : [],
+    });
+  } catch {
+    // unsupported
+  }
 }
 
 function setPlaybackRate(options = {}) {
@@ -1448,10 +1605,37 @@ function handlePopState() {
 back.addEventListener("click", () => seekBy(-SEEK_STEP_SEC));
 forward.addEventListener("click", () => seekBy(SEEK_STEP_SEC));
 play.addEventListener("click", togglePlayback);
+bindSentenceButton(prevSentence, -1);
+bindSentenceButton(nextSentence, 1);
+rateDown.addEventListener("click", () => adjustPlaybackRate(-RATE_STEP));
+rateUp.addEventListener("click", () => adjustPlaybackRate(RATE_STEP));
+shortcutHelpButton.addEventListener("click", toggleShortcutHelp);
+setupMediaSession();
+audio.addEventListener("play", updateMediaMetadata);
 document.addEventListener(
   "keydown",
   (event) => {
     if (!shouldHandleKeyboard(event)) {
+      return;
+    }
+    if (event.key === "?") {
+      event.preventDefault();
+      toggleShortcutHelp();
+      return;
+    }
+    if (shortcutHelp.open) {
+      return;
+    }
+    if (event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      releaseShortcutFocus();
+      stepSentence(event.key === "ArrowLeft" ? -1 : 1);
+      return;
+    }
+    if (event.key === "PageUp" || event.key === "PageDown") {
+      event.preventDefault();
+      releaseShortcutFocus();
+      stepPage(event.key === "PageUp" ? -1 : 1);
       return;
     }
     if (event.key === " ") {

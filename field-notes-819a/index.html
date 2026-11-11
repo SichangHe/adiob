@@ -25,10 +25,14 @@
           <audio id="audio" preload="metadata"></audio>
           <a id="release-audio" class="release-link" hidden>Release audio</a>
           <div class="transport" aria-label="Playback controls">
+            <button id="prev-sentence" type="button" aria-label="Previous sentence (hold: previous page)" title="Previous sentence (Shift+Left); hold: previous page">&#x23EE;</button>
             <button id="back" type="button" aria-label="Back 10 seconds">-10</button>
             <button id="play" type="button">Play</button>
             <button id="forward" type="button" aria-label="Forward 10 seconds">+10</button>
+            <button id="next-sentence" type="button" aria-label="Next sentence (hold: next page)" title="Next sentence (Shift+Right); hold: next page">&#x23ED;</button>
           </div>
+          <div class="rate-row">
+          <button id="rate-down" type="button" class="rate-step" aria-label="Slower" title="Slower (&lt;)">-</button>
           <label class="rate-control">
             <span>Speed</span>
             <select id="playback-rate" aria-label="Playback speed">
@@ -39,6 +43,22 @@
               <option value="2">2x</option>
             </select>
           </label>
+          <button id="rate-up" type="button" class="rate-step" aria-label="Faster" title="Faster (&gt;)">+</button>
+          </div>
+          <button id="shortcut-help-button" type="button" class="help-link" aria-label="Keyboard shortcuts">Keyboard shortcuts (?)</button>
+          <dialog id="shortcut-help" class="shortcut-help" aria-label="Keyboard shortcuts">
+            <h2>Keyboard shortcuts</h2>
+            <dl>
+              <dt>Space</dt><dd>play / pause</dd>
+              <dt>&larr; / &rarr;</dt><dd>back / forward 10 s</dd>
+              <dt>Shift + &larr; / &rarr;</dt><dd>previous / next sentence</dd>
+              <dt>PageUp / PageDown</dt><dd>previous / next page</dd>
+              <dt>&uarr; / &darr;</dt><dd>volume up / down</dd>
+              <dt>&lt; / &gt;</dt><dd>slower / faster (0.1x)</dd>
+              <dt>?</dt><dd>show / hide this list</dd>
+            </dl>
+            <form method="dialog"><button type="submit">Close</button></form>
+          </dialog>
           <p id="book-license" class="license"></p>
         </aside>
         <div class="content">
